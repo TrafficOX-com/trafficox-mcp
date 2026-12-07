@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { ApiError, TrafficoxClient } from "./client.js";
+import { ApiError, FIX_SCOPE, ScopeError, scopeLabel, TrafficoxClient } from "./client.js";
 import { MAX_PER_PAGE, pageList } from "./list.js";
 import { normalize } from "./normalize.js";
 import { addDomainsPreview, APPLY, createFilterPreview, removeDomainsPreview, statePreview } from "./preview.js";
@@ -145,17 +145,34 @@ function preview(build: () => unknown): Promise<CallToolResult> {
   return run(async () => ({ preview: await build(), apply: APPLY }));
 }
 
+// What a tool handler may return instead of bare data: rows plus notices about
+// what is absent from them. A class, not a `{ data, warnings }` object literal:
+// the v2 sub-id report really does answer `{ after, data: [...] }`, so duck-
+// typing on a `data` key would eat a legitimate payload.
+class Enriched {
+  constructor(
+    readonly data: unknown,
+    readonly warnings?: string[],
+  ) {}
+}
+
 // Adds the feed name to every `sub` row keyed by a feed id (subdimension=feed).
-// Enrichment never fails the call: without the feed list the rows go out unnamed.
-async function withFeedNames(rows: unknown, loadFeeds: () => Promise<unknown>): Promise<unknown> {
-  if (!rows || typeof rows !== "object" || Array.isArray(rows)) return rows;
+// Enrichment never fails the call — statistics the key IS allowed to read must
+// not be lost because the names could not be fetched — but it is never silent
+// either: the reason comes back as a `warnings` entry next to `data`, so a key
+// with stats:read and no rtb_feeds:read yields named-less rows AND a sentence
+// the model can repeat to the user.
+async function withFeedNames(rows: unknown, loadFeeds: () => Promise<unknown>): Promise<Enriched> {
+  if (!rows || typeof rows !== "object" || Array.isArray(rows)) return new Enriched(rows);
   let feeds: unknown;
   try {
     feeds = await loadFeeds();
-  } catch {
-    return rows;
+  } catch (e) {
+    return new Enriched(rows, [feedNameWarning(e)]);
   }
-  if (!Array.isArray(feeds)) return rows;
+  if (!Array.isArray(feeds)) {
+    return new Enriched(rows, ["Feed names are missing: the RTB feed list came back in an unexpected shape."]);
+  }
   const names = new Map<string, unknown>();
   for (const f of feeds as Record<string, unknown>[]) {
     const name = f.display_name ?? f.name ?? null;
@@ -169,11 +186,29 @@ async function withFeedNames(rows: unknown, loadFeeds: () => Promise<unknown>): 
       if (subRow && typeof subRow === "object") (sub as Record<string, unknown>)[key] = { ...subRow, name: names.get(key) ?? null };
     }
   }
-  return rows;
+  return new Enriched(rows);
 }
 
-function ok(data: unknown): CallToolResult {
-  return { content: [{ type: "text", text: fitResponse(normalize(data)) }] };
+function feedNameWarning(e: unknown): string {
+  if (e instanceof ScopeError) {
+    return (
+      `Feed names are missing: listing RTB feeds needs scope \`${scopeLabel(e.requiredScope, e.requiredLevel)}\`, ` +
+      `which this API key does not have. The statistics below are complete; only the feed names could not be resolved. ${FIX_SCOPE}`
+    );
+  }
+  if (e instanceof ApiError) {
+    return `Feed names are missing: listing RTB feeds failed (${e.message}). The statistics below are complete; only the feed names could not be resolved.`;
+  }
+  return `Feed names are missing: listing RTB feeds failed (${e instanceof Error ? e.message : String(e)}). The statistics below are complete.`;
+}
+
+const NO_BALANCE_SCOPE =
+  "`balance` is absent because this API key does not have the `account:read` scope. The balance is UNKNOWN, not zero — " +
+  `do not report it as 0. ${FIX_SCOPE}`;
+
+function ok(result: unknown): CallToolResult {
+  const { data, warnings } = result instanceof Enriched ? result : new Enriched(result);
+  return { content: [{ type: "text", text: fitResponse(normalize(data), warnings) }] };
 }
 
 function fail(message: string): CallToolResult {
@@ -198,13 +233,23 @@ export function registerTools(server: McpServer, api: TrafficoxClient) {
     "get_account",
     {
       title: "Account",
-      description: "Current TrafficOX account: email, username, balance (USD).",
+      description: [
+        "Current TrafficOX account: email, username, balance (USD).",
+        "`balance` is only present when the API key carries the `account:read` scope; a key without it answers without the field and a `warnings` note — the balance is unknown, not zero.",
+      ].join(" "),
       annotations: READ,
     },
     () =>
       run(async () => {
         const me = (await api.get("/v1/me")) as Record<string, unknown>;
-        return { email: me.email, username: me.username, balance: me.balance };
+        // A key without account:read gets /v1/me with no `balance` key at all,
+        // which is not the same as a zero balance. hasOwn, not truthiness: a
+        // real balance of 0 is a value and must not raise the warning.
+        const hasBalance = Object.hasOwn(me, "balance");
+        return new Enriched(
+          { email: me.email, username: me.username, ...(hasBalance ? { balance: me.balance } : {}) },
+          hasBalance ? undefined : [NO_BALANCE_SCOPE],
+        );
       }),
   );
 

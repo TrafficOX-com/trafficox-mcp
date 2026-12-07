@@ -752,3 +752,130 @@ describe("prompts", () => {
     }
   });
 });
+
+describe("api key scopes", () => {
+  const scopeBody = (scope: string, level: string) => ({
+    error: "API key is not permitted to perform this action",
+    code: "insufficient_scope",
+    required_scope: scope,
+    required_level: level,
+  });
+
+  it("names the missing scope and level in a 403 insufficient_scope", async () => {
+    reply = { status: 403, body: scopeBody("domain_filters", "write") };
+    const res = await call("create_domain_filter", {
+      name: "Bad sources",
+      list_type: "blacklist",
+      domains: ["a.com"],
+      confirm: true,
+    });
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("lacks scope `domain_filters:write`");
+    // Actionable for the model: not a wrong argument, and what to ask the user for.
+    expect(res.text).toContain("retrying will not help");
+    expect(res.text).toContain("new API key with that scope");
+  });
+
+  it("names a scope without a level when the API sends none", async () => {
+    reply = { status: 403, body: { code: "insufficient_scope", required_scope: "stats", required_level: null } };
+    const res = await call("get_balance_stats");
+    expect(res.text).toContain("lacks scope `stats`");
+    expect(res.text).not.toContain("stats:null");
+  });
+
+  it("tells a rejected key (401) apart from a missing scope (403)", async () => {
+    reply = { status: 401, body: { error: "API key is revoked", code: "api_key_revoked" } };
+    const unauthorized = await call("get_account");
+    expect(unauthorized.isError).toBe(true);
+    expect(unauthorized.text).toContain("api_key_revoked");
+    expect(unauthorized.text).toContain("Do not retry");
+    expect(unauthorized.text).toContain("TRAFFICOX_API_KEY");
+    // A rejected key is never reported as a missing scope.
+    expect(unauthorized.text).not.toContain("lacks scope");
+
+    reply = { status: 403, body: scopeBody("sell_orders", "read") };
+    const forbidden = await call("list_orders", { format: "popunder", side: "sell" });
+    expect(forbidden.text).toContain("lacks scope `sell_orders:read`");
+    expect(forbidden.text).not.toContain("Do not retry");
+  });
+
+  it("reports an account-level 403 as a restriction, not a missing scope", async () => {
+    reply = { status: 403, body: { error: "API access is disabled", code: "api_access_disabled" } };
+    const res = await call("get_filter_values");
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("api_access_disabled");
+    expect(res.text).toContain("account-level restriction");
+    expect(res.text).not.toContain("lacks scope");
+  });
+
+  it("keeps the old message shape for other API errors", async () => {
+    reply = { status: 500, body: { error: "boom" } };
+    const res = await call("get_filter_values");
+    expect(res.text).toContain("TrafficOX API responded 500");
+  });
+
+  it("returns /v1/me without balance and warns instead of reporting zero", async () => {
+    reply = { status: 200, body: { email: "a@b.c", username: "bob" } };
+    const res = json(await call("get_account"));
+    expect(res.data).toEqual({ email: "a@b.c", username: "bob" });
+    expect(res.data).not.toHaveProperty("balance");
+    expect(res.warnings).toHaveLength(1);
+    expect(res.warnings[0]).toContain("`account:read`");
+    expect(res.warnings[0]).toContain("UNKNOWN, not zero");
+  });
+
+  it("returns the balance and no warning when the key may read it", async () => {
+    reply = { status: 200, body: { email: "a@b.c", username: "bob", balance: 12.345 } };
+    const res = json(await call("get_account"));
+    expect(res.data).toEqual({ email: "a@b.c", username: "bob", balance: 12.35 });
+    expect(res).not.toHaveProperty("warnings");
+  });
+
+  it("keeps a zero balance as a value, not as a missing field", async () => {
+    reply = { status: 200, body: { email: "a@b.c", username: "bob", balance: 0 } };
+    const res = json(await call("get_account"));
+    expect(res.data.balance).toBe(0);
+    expect(res).not.toHaveProperty("warnings");
+  });
+
+  it("keeps RTB stats and warns which scope hid the feed names", async () => {
+    const stats = { US: { hits: 10, spent: 1, sub: { a1: { hits: 10, spent: 1 } } } };
+    routes = {
+      "POST /api/v1/rtb_stats/countries": { status: 200, body: stats },
+      "GET /api/v1/popunder/rtb_feeds": { status: 403, body: scopeBody("rtb_feeds", "read") },
+    };
+    const res = json(await call("get_rtb_stats", { format: "popunder", group_by: "country", subdimension: "feed" }));
+    expect(res.data).toEqual(stats);
+    expect(res.warnings).toHaveLength(1);
+    expect(res.warnings[0]).toContain("`rtb_feeds:read`");
+    expect(res.warnings[0]).toContain("statistics below are complete");
+  });
+
+  it("warns on any other feed-list failure without losing the stats", async () => {
+    const stats = { US: { hits: 10, spent: 1, sub: { a1: { hits: 10, spent: 1 } } } };
+    routes = {
+      "POST /api/v1/rtb_stats/countries": { status: 200, body: stats },
+      "GET /api/v1/popunder/rtb_feeds": { status: 500, body: "boom" },
+    };
+    const res = json(await call("get_rtb_stats", { format: "popunder", group_by: "country", subdimension: "feed" }));
+    expect(res.data).toEqual(stats);
+    expect(res.warnings[0]).toContain("500");
+    expect(res.warnings[0]).not.toContain("lacks scope");
+  });
+
+  it("adds no warning when the feed names were resolved", async () => {
+    routes = {
+      "POST /api/v1/rtb_stats/countries": { status: 200, body: { US: { hits: 1, spent: 1, sub: { a1: { hits: 1, spent: 1 } } } } },
+      "GET /api/v1/popunder/rtb_feeds": { status: 200, body: [{ id: "a1", id_numeric: 1, name: "Alpha" }] },
+    };
+    const res = json(await call("get_rtb_stats", { format: "popunder", group_by: "country", subdimension: "feed" }));
+    expect(res.data.US.sub.a1.name).toBe("Alpha");
+    expect(res).not.toHaveProperty("warnings");
+  });
+
+  it("tells the model what a `warnings` field means and not to retry a scope error", () => {
+    const instructions = client.getInstructions() ?? "";
+    expect(instructions).toContain("`warnings` array next to `data` means the answer is incomplete");
+    expect(instructions).toContain("do not retry and do not try another tool");
+  });
+});
