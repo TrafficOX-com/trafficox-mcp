@@ -9,8 +9,12 @@ const HINT =
 
 export type Truncated = { shown: number; total: number; hint: string };
 
-export function fitResponse(data: unknown, maxChars = MAX_RESPONSE_CHARS): string {
-  const full = JSON.stringify({ data });
+// `warnings` are the partial-result notices (a missing scope that cost the rows
+// an enrichment, say): they sit next to `data`, like `truncated`, so the model
+// sees that something is absent instead of reading short rows as complete.
+export function fitResponse(data: unknown, warnings?: string[], maxChars = MAX_RESPONSE_CHARS): string {
+  const extra = warnings?.length ? { warnings } : {};
+  const full = JSON.stringify({ data, ...extra });
   if (full.length <= maxChars) return full;
 
   const rows = rowsOf(data);
@@ -18,12 +22,17 @@ export function fitResponse(data: unknown, maxChars = MAX_RESPONSE_CHARS): strin
     // Not row-shaped (should not happen for API responses): say so instead of cutting JSON mid-way.
     return JSON.stringify({
       data: null,
+      ...extra,
       truncated: { shown: 0, total: 1, hint: `Response is ${full.length} chars and cannot be split into rows. ${HINT}` },
     });
   }
 
   const render = (n: number) =>
-    JSON.stringify({ data: rows.take(n), truncated: { shown: n, total: rows.total, hint: HINT } satisfies Truncated });
+    JSON.stringify({
+      data: rows.take(n),
+      ...extra,
+      truncated: { shown: n, total: rows.total, hint: HINT } satisfies Truncated,
+    });
   let lo = 0;
   let hi = rows.total;
   while (lo < hi) {

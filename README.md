@@ -48,10 +48,38 @@ The version is pinned on purpose: your client runs exactly the release you revie
 | `TRAFFICOX_API_KEY` | yes | — |
 | `TRAFFICOX_API_URL` | no | `https://api.trafficox.com/api` |
 
+## API key scopes
+
+An API key can be issued with a limited set of scopes — `category:level`, where `write` includes `read` of the same category. Keys issued before scopes existed keep full access and need no change.
+
+To give the assistant everything this server can do, issue the key with:
+
+| Scope | What it unlocks |
+|---|---|
+| `identity:read` | `get_account` (email, username) |
+| `account:read` | the `balance` field of `get_account`, and `get_balance_stats` |
+| `reference:read` | `get_filter_values` |
+| `buy_orders:write` | `list_orders`/`get_order` for buy orders, and `set_buy_order_state` |
+| `sell_orders:read` | `list_orders`/`get_order` for sell orders |
+| `stats:read` | `get_order_stats`, `get_account_stats`, `get_sub_id_report`, `get_rtb_stats` |
+| `rtb_feeds:write` | `list_rtb_feeds`/`get_rtb_feed`, the feed names in `get_rtb_stats`, and `set_rtb_feed_state` |
+| `domain_filters:write` | `list_domain_filters`/`get_domain_filter`, `create_domain_filter`, `add_domains_to_filter`, `remove_domains_from_filter` |
+| `conversion_trackers:read` | `list_conversion_trackers`, `get_conversion_tracker`, `list_conversion_events` |
+
+For a read-only assistant, drop the three `write` levels to `read`: it keeps every reporting tool and loses only `set_buy_order_state`, `set_rtb_feed_state` and the three domain-filter edits. This server never asks for `buy_order_bids` or `partner` — bid prices are changed in the dashboard only.
+
+`account:read` is the one worth thinking about: it is what exposes your money. Without it the server still works, but `get_account` answers without a `balance` field at all and `get_balance_stats` is refused, so the assistant cannot report your balance. It is told that a missing `balance` means *unknown*, never zero.
+
+A key without a scope a tool needs does not fail quietly:
+
+- the tool returns an error naming the scope — *API key lacks scope `domain_filters:write`, which this endpoint requires. … ask the user to issue a new API key with that scope* — so the assistant tells you what to add instead of retrying;
+- an invalid, revoked or disabled key is reported separately (`TrafficOX API key was rejected (401 api_key_revoked): …`), because that is fixed in the client config, not by a new scope;
+- where a scope only costs part of an answer, the data still comes back with a `warnings` entry next to it — a key with `stats:read` but no `rtb_feeds:read` gets full RTB statistics and a note that the feed names could not be resolved.
+
 ## Tools
 
 **Account**
-- `get_account` — email, username, balance
+- `get_account` — email, username, balance (`balance` only with the `account:read` scope, see [API key scopes](#api-key-scopes))
 - `get_balance_stats` — daily earned/spent
 - `get_filter_values` — valid countries, categories, OS, browsers for filters (categories are category IDs)
 
@@ -142,6 +170,8 @@ Every tool returns JSON with the API data under `data`:
 - Rows keyed by source domain carry `domain_id_numeric`, the value the `{domain_id_numeric}` URL macro sends (`null` for an unregistered source), so stats can be matched with your tracker.
 - If a response is too large for the assistant's context, rows are cut and a separate field says so:
   `{ "data": { … }, "truncated": { "shown": 556, "total": 1000, "hint": "…" } }`.
+- If part of an answer is missing — usually a scope the key lacks — the data comes back with a `warnings` array next to it:
+  `{ "data": { … }, "warnings": ["Feed names are missing: listing RTB feeds needs scope rtb_feeds:read …"] }`.
 
 ## Limits
 
