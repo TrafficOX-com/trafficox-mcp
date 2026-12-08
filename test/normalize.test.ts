@@ -125,4 +125,19 @@ describe("normalize", () => {
     expect(normalize(orders)).toEqual(orders);
     expect(normalize(["a.com", "b.com"])).toEqual(["a.com", "b.com"]);
   });
+
+  it("passes a banner sell order through untouched (min_price is not a unit price to round)", () => {
+    const order = {
+      id: "6571",
+      id_numeric: 105010,
+      name: "Banner site",
+      state: "active",
+      format: "banner",
+      min_price: 0.123456,
+      banner_size: "300x250",
+      script_code: "<script src=\"//cdn.example/b.js\"></script>",
+    };
+    expect(normalize(order)).toEqual(order);
+    expect(normalize([order])).toEqual([order]);
+  });
 });

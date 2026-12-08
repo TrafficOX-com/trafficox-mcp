@@ -83,7 +83,7 @@ A key without a scope a tool needs does not fail quietly:
 - `get_balance_stats` — daily earned/spent
 - `get_filter_values` — valid countries, categories, OS, browsers for filters (categories are category IDs)
 
-**Orders** (`format`: popunder | sticker, `side`: buy | sell)
+**Orders** (`format`: popunder | sticker | banner, `side`: buy | sell)
 - `list_orders` — filter by `state` and `search`, paged (see [Lists](#lists)); `get_order`
 - `get_order_stats` — group by country, category, browser, isp, platform, domain, day, hour or sub_id, with filters and an optional second-level breakdown. Conversions are counted by the time they were received, traffic and spend by the time of the click, so the numbers match your conversion tracker for the same period
 - `get_account_stats` — the same statistics summed over all buy or sell orders of a format in one call (the panel's Total Buy / Total Sell Stats), with a per-order breakdown (`group_by=order` or `subdimension=order`)
@@ -105,6 +105,8 @@ A key without a scope a tool needs does not fail quietly:
 - `create_domain_filter`, `add_domains_to_filter`, `remove_domains_from_filter` — by domain name (`domains`), by numeric domain ID (`domain_ids`, the `{domain_id_numeric}` macro value) or both. If your account sees sources only as domain IDs, use `domain_ids`. A domain added by its ID is removed by that ID
 
 Bid prices and other order settings are changed in the dashboard only.
+
+Banner is in beta. Every reading tool works with `format: banner` for any account; until banner is enabled for yours, a banner write (`set_rtb_feed_state` with `format: banner`) is refused with `banner_not_available`, and the tool answers that banner access has to be enabled by your account manager instead of an argument or scope error.
 
 ## Confirming changes
 
@@ -148,7 +150,7 @@ Ready-made workflows your client offers as prompts (in Claude: the "+" menu → 
 
 | Prompt | Arguments | What you get |
 |---|---|---|
-| `daily_report` | `date` (`YYYY-MM-DD`, `today`, default `yesterday`), `format` | spend and earnings per order, top and bottom orders, anomalies against the previous day |
+| `daily_report` | `date` (`YYYY-MM-DD`, `today`, default `yesterday`), `format` (all three formats when omitted) | spend and earnings per order, top and bottom orders, anomalies against the previous day |
 | `compare_periods` | `period_a`, `period_b` (`YYYY-MM-DD` or `YYYY-MM-DD..YYYY-MM-DD`), `side`, `format`, `group_by` | period-over-period table with Δ and % change |
 | `find_bad_domains` | `order_id`, `format`, `date_start`, `date_end`, `min_spend` | domains with spend but no conversions or an expensive cost per conversion, and a proposal to blacklist them through the preview — nothing is written until you confirm |
 | `top_placements` | `format`, `date_start`, `date_end` | best and worst sell orders and countries by earnings and cpm |

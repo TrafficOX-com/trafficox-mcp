@@ -7,7 +7,9 @@ import { normalize } from "./normalize.js";
 import { addDomainsPreview, APPLY, createFilterPreview, removeDomainsPreview, statePreview } from "./preview.js";
 import { fitResponse } from "./shape.js";
 
-const format = z.enum(["popunder", "sticker"]).describe("Ad format");
+const format = z
+  .enum(["popunder", "sticker", "banner"])
+  .describe("Ad format. banner is in beta: an account without banner access may read banner data but its banner writes are refused");
 const side = z
   .enum(["buy", "sell"])
   .describe("buy = advertiser campaigns (you pay for traffic); sell = publisher placements (you earn)");
@@ -319,7 +321,7 @@ export function registerTools(server: McpServer, api: TrafficoxClient) {
         "Buy rows: hits, unique, desktop, mobile, spent, cpm, conversions, cost_per_conversion, conversion_rate, conversion_revenue, winrate, profit.",
         "conversions and conversion_revenue are dated by when the conversion was received (UTC), like tracker stats and list_conversion_events, while traffic and spend are dated by the click — so a day or hour can show conversions from earlier clicks, conversion_rate above 100, or conversions with 0 hits.",
         "Sell rows: total, unique, sold, sent_back, earned, cpm.",
-        "group_by=sub_id is sell-only; group_by=domain is not available for sticker sell orders.",
+        "group_by=sub_id is sell-only; group_by=domain is not available for sticker and banner sell orders.",
         conversionTypesNote,
         subdimensionNote,
         domainIdNote,
@@ -351,8 +353,8 @@ export function registerTools(server: McpServer, api: TrafficoxClient) {
         return fail("sub_id grouping is available for sell orders only.");
       }
       if (sd === "sell" && rest.event_types) return fail(EVENT_TYPES_BUY_ONLY);
-      if (sd === "sell" && fmt === "sticker" && group_by === "domain") {
-        return fail("Sticker sell orders have no domain breakdown.");
+      if (sd === "sell" && fmt !== "popunder" && group_by === "domain") {
+        return fail(`${fmt === "sticker" ? "Sticker" : "Banner"} sell orders have no domain breakdown.`);
       }
       if (isTimeBreakdownOfTime(group_by, rest.subdimension)) return fail(TIME_BY_TIME);
       if (sd === "buy") {
@@ -379,7 +381,7 @@ export function registerTools(server: McpServer, api: TrafficoxClient) {
         conversionTypesNote,
         subdimensionNote,
         domainIdNote,
-        "from/size/order_field/order_direction paginate sell totals only; buy totals return the largest rows (up to 10000, sticker 5000).",
+        "from/size/order_field/order_direction paginate sell totals only; buy totals return the largest rows (up to 10000, sticker and banner 5000).",
       ].join(" "),
       inputSchema: {
         format,

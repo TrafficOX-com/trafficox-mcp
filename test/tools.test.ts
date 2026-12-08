@@ -680,12 +680,12 @@ describe("prompts", () => {
     expect(args("top_placements")).toEqual(["format*", "date_start", "date_end"]);
   });
 
-  it("daily_report defaults to yesterday UTC vs the day before, both formats", async () => {
+  it("daily_report defaults to yesterday UTC vs the day before, all formats", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-17T01:30:00Z"));
     const text = await prompt("daily_report");
     expect(text).toContain("for 2026-11-16 (UTC), compared with 2026-11-15");
-    expect(text).toContain("Formats: popunder, sticker");
+    expect(text).toContain("Formats: popunder, sticker, banner.");
     expect(text).toContain("get_account_stats side=buy group_by=order");
     expect(text).toContain("get_account_stats side=sell group_by=order");
     expect(text).toContain("get_balance_stats with date_start=2026-11-15, date_end=2026-11-16");
@@ -877,5 +877,151 @@ describe("api key scopes", () => {
     const instructions = client.getInstructions() ?? "";
     expect(instructions).toContain("`warnings` array next to `data` means the answer is incomplete");
     expect(instructions).toContain("do not retry and do not try another tool");
+  });
+});
+
+describe("banner format", () => {
+  // Every tool that takes `format`, with arguments that are valid for sticker.
+  // Banner mirrors sticker in the API, so the request must differ only in the format segment.
+  const formatCalls: [string, Record<string, unknown>][] = [
+    ["list_orders", { side: "buy" }],
+    ["list_orders", { side: "sell", state: "active", search: "x" }],
+    ["get_order", { side: "sell", id: "105002" }],
+    ["get_order_stats", { side: "buy", id: "a1", group_by: "domain", date_start: "2026-12-01", countries: ["US"], subdimension: "day", event_types: ["ftd"], from: 5 }],
+    ["get_order_stats", { side: "sell", id: "a1", group_by: "sub_id", from: 0, size: 20, order_field: "earned", order_direction: "desc" }],
+    ["get_account_stats", { side: "buy", group_by: "order", platform: "mobile", size: 10 }],
+    ["get_account_stats", { side: "sell", group_by: "country", subdimension: "order", from: 10, size: 10 }],
+    ["list_rtb_feeds", { state: "paused" }],
+    ["get_rtb_feed", { id: "7" }],
+    ["get_rtb_stats", { group_by: "domain", size: 50, source_domains: ["a.com"] }],
+    ["get_rtb_stats", { group_by: "country", feed_id: "7", subdimension: "hour" }],
+    ["get_rtb_stats", { group_by: "country", subdimension: "feed" }],
+    ["set_rtb_feed_state", { id: "7", state: "paused" }],
+    ["set_rtb_feed_state", { id: "7", state: "active", confirm: true }],
+  ];
+
+  const requests = () => calls.map((c) => ({ method: c.method, path: c.url.pathname, search: c.url.search, body: c.body }));
+
+  it("accepts banner on every format tool and sends what sticker sends, under /v1/banner", async () => {
+    reply = { status: 200, body: { id: "ff", id_numeric: 7, name: "Feed", state: "active" } };
+    for (const [name, args] of formatCalls) {
+      calls = [];
+      const sticker = await call(name, { ...args, format: "sticker" });
+      expect(sticker.isError, `${name} sticker`).toBe(false);
+      const expected = requests().map((r) => ({ ...r, path: r.path.replace("/v1/sticker/", "/v1/banner/") }));
+      expect(expected.length, name).toBeGreaterThan(0);
+      expect(expected.every((r) => r.path.startsWith("/api/v1/banner/")), name).toBe(true);
+
+      calls = [];
+      const banner = await call(name, { ...args, format: "banner" });
+      expect(banner.isError, `${name} banner: ${banner.text}`).toBe(false);
+      expect(requests(), name).toEqual(expected);
+    }
+  });
+
+  it("covers every tool that has a format argument", async () => {
+    const { tools } = await client.listTools();
+    const withFormat = tools.filter((t) => t.inputSchema.properties && "format" in t.inputSchema.properties).map((t) => t.name);
+    expect([...new Set(formatCalls.map(([name]) => name))].sort()).toEqual(withFormat.sort());
+    for (const t of tools.filter((t) => withFormat.includes(t.name))) {
+      expect((t.inputSchema.properties as Record<string, { enum?: string[] }>).format.enum, t.name).toEqual(["popunder", "sticker", "banner"]);
+    }
+  });
+
+  it("still rejects an unknown format without calling the API", async () => {
+    for (const [name, args] of formatCalls) {
+      const res = await call(name, { ...args, format: "video" });
+      expect(res.isError, name).toBe(true);
+    }
+    expect(calls).toHaveLength(0);
+  });
+
+  it("rejects domain stats on banner sell orders, as on sticker", async () => {
+    const res = await call("get_order_stats", { format: "banner", side: "sell", id: "a", group_by: "domain" });
+    expect(res.isError).toBe(true);
+    expect(res.text).toBe("Banner sell orders have no domain breakdown.");
+    expect(calls).toHaveLength(0);
+    // Popunder sell orders keep their domain breakdown.
+    await call("get_order_stats", { format: "popunder", side: "sell", id: "a", group_by: "domain" });
+    expect(last().url.pathname).toBe("/api/v1/popunder/sell_orders/a/stats/domain");
+  });
+
+  it("returns a banner sell order with its banner fields", async () => {
+    const order = { id: "aa", id_numeric: 9, name: "Banner site", state: "active", format: "banner", min_price: 0.123456, banner_size: "300x250", script_code: "<script src=\"//x\"></script>" };
+    reply = { status: 200, body: order };
+    const res = json(await call("get_order", { format: "banner", side: "sell", id: "9" }));
+    expect(last().url.pathname).toBe("/api/v1/banner/sell_orders/9");
+    expect(res.data).toEqual(order);
+  });
+
+  const notAvailable = { status: 403, body: { error: "banner_not_available" } };
+
+  it("turns 403 banner_not_available into a banner access error, not a scope or argument error", async () => {
+    reply = notAvailable;
+    const res = await call("set_rtb_feed_state", { format: "banner", id: "7", state: "active", confirm: true });
+    expect(last().url.pathname).toBe("/api/v1/banner/rtb_feeds/7/play");
+    expect(res.isError).toBe(true);
+    expect(res.text).toContain("banner_not_available");
+    expect(res.text).toContain("Banner is not enabled for this TrafficOX account");
+    expect(res.text).toContain("reading banner orders and statistics still works");
+    expect(res.text).toContain("account manager to enable banner (beta) access");
+    expect(res.text).toContain("retrying or calling another tool will not help");
+    expect(res.text).not.toContain("lacks scope");
+    expect(res.text).not.toContain("check API access");
+    expect(res.text).not.toContain("TRAFFICOX_API_KEY");
+  });
+
+  it("recognises banner_not_available sent as a `code` too", async () => {
+    reply = { status: 403, body: { error: "Banner is not available", code: "banner_not_available" } };
+    const res = await call("set_rtb_feed_state", { format: "banner", id: "7", state: "paused", confirm: true });
+    expect(res.text).toContain("Banner is not enabled for this TrafficOX account");
+  });
+
+  it("keeps other 403s as they were", async () => {
+    reply = { status: 403, body: { error: "API access is disabled", code: "api_access_disabled" } };
+    const res = await call("set_rtb_feed_state", { format: "banner", id: "7", state: "paused", confirm: true });
+    expect(res.text).toContain("account-level restriction");
+    expect(res.text).not.toContain("Banner is not enabled");
+  });
+
+  it("tells the model about banner and its beta refusal in the instructions", () => {
+    const instructions = client.getInstructions() ?? "";
+    expect(instructions).toContain("popunder, sticker and banner formats");
+    expect(instructions).toContain("banner_not_available");
+  });
+
+  describe("prompts", () => {
+    afterEach(() => vi.useRealTimers());
+    const prompt = async (name: string, args: Record<string, string>) =>
+      ((await client.getPrompt({ name, arguments: args })).messages[0].content as { text: string }).text;
+
+    it("daily_report covers all three formats by default and banner alone on request", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-08T10:00:00Z"));
+      const all = await prompt("daily_report", {});
+      expect(all).toContain("Formats: popunder, sticker, banner.");
+      // An account that does not trade a format gets empty days, which the prompt skips.
+      expect(all).toContain("Skip a format/side whose two days are both empty ({})");
+      expect(await prompt("daily_report", { format: "banner" })).toContain("Formats: banner.");
+    });
+
+    it("compare_periods, find_bad_domains and top_placements take format=banner", async () => {
+      expect(await prompt("compare_periods", { period_a: "2026-12-01", period_b: "2026-12-02", side: "buy", format: "banner" })).toContain(
+        "get_account_stats format=banner side=buy group_by=order",
+      );
+      expect(await prompt("find_bad_domains", { order_id: "105002", format: "banner" })).toContain(
+        "get_order_stats format=banner side=buy id=105002 group_by=domain",
+      );
+      expect(await prompt("top_placements", { format: "banner" })).toContain("get_account_stats format=banner side=sell group_by=order");
+    });
+
+    it("still reject an unknown format", async () => {
+      await expect(client.getPrompt({ name: "daily_report", arguments: { format: "video" } })).rejects.toThrow();
+      await expect(client.getPrompt({ name: "top_placements", arguments: { format: "video" } })).rejects.toThrow();
+      await expect(
+        client.getPrompt({ name: "compare_periods", arguments: { period_a: "2026-12-01", period_b: "2026-12-02", side: "buy", format: "video" } }),
+      ).rejects.toThrow();
+      await expect(client.getPrompt({ name: "find_bad_domains", arguments: { order_id: "1", format: "video" } })).rejects.toThrow();
+    });
   });
 });

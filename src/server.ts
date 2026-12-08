@@ -3,14 +3,15 @@ import { TrafficoxClient } from "./client.js";
 import { registerPrompts } from "./prompts.js";
 import { registerTools } from "./tools.js";
 
-export const VERSION = "0.6.0";
+export const VERSION = "0.7.0";
 
 export function createServer(api: TrafficoxClient): McpServer {
   const server = new McpServer(
     { name: "trafficox", version: VERSION },
     {
       instructions: [
-        "TrafficOX is an ad traffic exchange (popunder and sticker formats).",
+        "TrafficOX is an ad traffic exchange (popunder, sticker and banner formats).",
+        "Banner is in beta: an account without banner access can read banner orders and statistics, but its banner writes are refused with banner_not_available — report that to the user instead of retrying.",
         "Buy orders are advertiser campaigns; sell orders are publisher placements; RTB feeds are external DSP demand.",
         "Money is in USD. Stats default to today (UTC) when no dates are given; the API allows at most 60 days per request and 90 days back.",
         "Use get_filter_values for exact country/category/OS/browser spellings.",

@@ -8,7 +8,8 @@ import { z } from "zod";
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const PERIOD = /^\d{4}-\d{2}-\d{2}(\.\.\d{4}-\d{2}-\d{2})?$/;
 
-const formatArg = z.enum(["popunder", "sticker"]);
+const FORMATS = ["popunder", "sticker", "banner"] as const;
+const formatArg = z.enum(FORMATS);
 const day = (what: string) => z.string().regex(DAY).optional().describe(`${what} (YYYY-MM-DD, UTC)`);
 
 export function utcDay(d: Date): string {
@@ -53,13 +54,13 @@ export function registerPrompts(server: McpServer) {
           .regex(/^(today|yesterday|\d{4}-\d{2}-\d{2})$/)
           .optional()
           .describe("Day to report: YYYY-MM-DD, `today` or `yesterday` (default)"),
-        format: formatArg.optional().describe("popunder or sticker; both when omitted"),
+        format: formatArg.optional().describe("popunder, sticker or banner; all three when omitted"),
       },
     },
     (a) => {
       const date = resolveDay(a.date, now());
       const prev = addDays(date, -1);
-      const formats = a.format ? [a.format] : ["popunder", "sticker"];
+      const formats = a.format ? [a.format] : [...FORMATS];
       return text([
         `Write the TrafficOX daily report for ${date} (UTC), compared with ${prev}. Formats: ${formats.join(", ")}.`,
         "",
@@ -90,7 +91,7 @@ export function registerPrompts(server: McpServer) {
         period_a: z.string().regex(PERIOD).describe("Base period: YYYY-MM-DD or YYYY-MM-DD..YYYY-MM-DD"),
         period_b: z.string().regex(PERIOD).describe("Period compared with the base, same syntax"),
         side: z.enum(["buy", "sell"]).describe("buy = campaigns, sell = placements"),
-        format: formatArg.describe("popunder or sticker"),
+        format: formatArg.describe("popunder, sticker or banner"),
         group_by: z
           .enum(["order", "country", "category", "browser", "isp", "platform", "domain"])
           .optional()
@@ -133,7 +134,7 @@ export function registerPrompts(server: McpServer) {
         "Source domains of a buy order with spend but no conversions or a high cost per conversion, then a proposal to blacklist them (applied only after you confirm).",
       argsSchema: {
         order_id: z.string().min(1).describe("Buy order id or id_numeric"),
-        format: formatArg.describe("popunder or sticker"),
+        format: formatArg.describe("popunder, sticker or banner"),
         date_start: day("Range start, default 6 days before date_end"),
         date_end: day("Range end, default today"),
         min_spend: z
@@ -173,7 +174,7 @@ export function registerPrompts(server: McpServer) {
       title: "Top placements",
       description: "Publisher view: best and worst sell orders and countries by earnings and cpm.",
       argsSchema: {
-        format: formatArg.describe("popunder or sticker"),
+        format: formatArg.describe("popunder, sticker or banner"),
         date_start: day("Range start, default 6 days before date_end"),
         date_end: day("Range end, default today"),
       },
