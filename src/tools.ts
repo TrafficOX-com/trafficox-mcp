@@ -96,6 +96,10 @@ const ACCOUNT_GROUPS = {
   hour: "hourly",
 } as const;
 
+// Sticker and banner sell rows are shaped differently from popunder ones.
+const SELL_NESTED_NOTE =
+  "Sticker and banner sell rows nest the counts instead: impressions {total, sold, sent_back}, then unique, earned, cpm, clicks, cpc and ctr (clicks / impressions.total, a fraction); sticker rows add desktop, mobile, blocked, ad_clicks and fallback earnings (by_format, skim_*, popunder_*), banner rows have none of those.";
+
 const EVENT_TYPES_BUY_ONLY = "event_types filters buy conversions; sell statistics have none.";
 
 const READ = { readOnlyHint: true, openWorldHint: true } as const;
@@ -318,9 +322,10 @@ export function registerTools(server: McpServer, api: TrafficoxClient) {
       title: "Order statistics",
       description: [
         "Statistics of one buy or sell order grouped by a dimension.",
-        "Buy rows: hits, unique, desktop, mobile, spent, cpm, conversions, cost_per_conversion, conversion_rate, conversion_revenue, winrate, profit.",
+        "Buy rows: hits, unique, desktop, mobile, spent, cpm, conversions, cost_per_conversion, conversion_rate, conversion_revenue, winrate, profit. Banner winrate is always 0: the banner TDS logs no auction attempts, so it is not a signal there.",
         "conversions and conversion_revenue are dated by when the conversion was received (UTC), like tracker stats and list_conversion_events, while traffic and spend are dated by the click — so a day or hour can show conversions from earlier clicks, conversion_rate above 100, or conversions with 0 hits.",
         "Sell rows: total, unique, sold, sent_back, earned, cpm.",
+        SELL_NESTED_NOTE,
         "group_by=sub_id is sell-only; group_by=domain is not available for sticker and banner sell orders.",
         conversionTypesNote,
         subdimensionNote,

@@ -38,6 +38,11 @@ function text(body: string[]): GetPromptResult {
 }
 
 const NO_GUESSING = "Use only numbers returned by the tools; never estimate. Dates are UTC; if a range includes today, say today is partial.";
+// Sticker and banner sell rows nest their counts; popunder rows do not.
+const NESTED_SELL =
+  "Sticker and banner sell rows carry total, sold and sent_back inside `impressions` (impressions.total, impressions.sold): read them from there.";
+const nestedSell = (formats: readonly string[]) => (formats.some((f) => f !== "popunder") ? [NESTED_SELL] : []);
+
 const CONVERSION_TIMING =
   "Conversions are dated by when they were received, spend and traffic by the click, so recent clicks may still convert.";
 
@@ -69,6 +74,7 @@ export function registerPrompts(server: McpServer) {
         `2. For each format: get_account_stats side=buy group_by=order with date_start=date_end=${date}, then the same for ${prev}. Rows are keyed by order id and carry id_numeric and name.`,
         `3. For each format: get_account_stats side=sell group_by=order for ${date} and for ${prev}.`,
         "Skip a format/side whose two days are both empty ({}): the account does not trade there.",
+        ...nestedSell(formats),
         "",
         "Present, concisely, with markdown tables:",
         `- Totals: spent, earned and profit (earned − spent) for ${date} vs ${prev}, with the difference and % change.`,
@@ -120,6 +126,7 @@ export function registerPrompts(server: McpServer) {
         `- A per-${groupBy} table matched by key (for orders show the name and id_numeric), sorted by the absolute Δ of ${money}, top 15 rows, then how many rows were left out. Mark rows present in only one period.`,
         "- If the periods differ in length, also compare per-day averages. If a response carries `truncated`, say that the comparison covers only the rows shown.",
         "- 2–4 bullet takeaways naming the biggest drivers of the change.",
+        ...(a.side === "sell" ? nestedSell([a.format]) : []),
         NO_GUESSING,
         ...(a.side === "buy" ? [CONVERSION_TIMING] : []),
       ]);
@@ -193,6 +200,7 @@ export function registerPrompts(server: McpServer) {
         "- Top 5 and bottom 5 sell orders by earned, and top 5 and bottom 5 by cpm among orders with at least 1,000 sold (smaller ones are noise). Columns: order (name and id_numeric), earned, sold, total, sold share (sold / total), cpm.",
         "- Top 10 countries by earned with sold and cpm, and the 5 countries with the most traffic but the lowest cpm.",
         "- 2–3 takeaways (e.g. traffic that is sent but rarely sold, countries worth pushing).",
+        ...nestedSell([a.format]),
         "If a response carries `truncated`, say so. Do not change anything in the account.",
         NO_GUESSING,
       ]);

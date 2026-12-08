@@ -140,4 +140,63 @@ describe("normalize", () => {
     expect(normalize(order)).toEqual(order);
     expect(normalize([order])).toEqual([order]);
   });
+
+  describe("banner sell rows (impressions nested, no sticker-only fields)", () => {
+    // Shape of Api::SellBannerService#row_for_banner.
+    const row = (o: Partial<{ total: number; sold: number; sent_back: number; unique: number; earned: number; cpm: number; clicks: number; cpc: number; ctr: number }> = {}) => ({
+      impressions: { total: o.total ?? 0, sold: o.sold ?? 0, sent_back: o.sent_back ?? 0 },
+      unique: o.unique ?? 0,
+      earned: o.earned ?? 0,
+      cpm: o.cpm ?? 0,
+      clicks: o.clicks ?? 0,
+      cpc: o.cpc ?? 0,
+      ctr: o.ctr ?? 0,
+    });
+
+    it("keeps a real row, rounds its money and prices, and drops an all-zero day", () => {
+      const out = normalize({
+        "December 07, 2026": row({ total: 3000, sold: 2400, sent_back: 600, unique: 2100, earned: 9.876543, cpm: 4.115226, clicks: 36, cpc: 0.274348, ctr: 0.012 }),
+        "December 08, 2026": row(),
+      });
+      expect(out).toEqual({
+        "2026-12-07": {
+          impressions: { total: 3000, sold: 2400, sent_back: 600 },
+          unique: 2100,
+          earned: 9.88,
+          cpm: 4.1152,
+          clicks: 36,
+          cpc: 0.2743,
+          ctr: 0.012,
+        },
+      });
+    });
+
+    it("treats a day as empty when only its identifiers and nested zero rows remain", () => {
+      // group_by=day, subdimension=source_domain: sub rows carry domain_id_numeric.
+      const quiet = { ...row(), sub: { "a.com": { ...row(), domain_id_numeric: 5 } } };
+      expect(normalize({ "December 08, 2026": quiet })).toEqual({});
+    });
+
+    it("keeps a day that had clicks but no impressions", () => {
+      expect(normalize({ "December 08, 2026": row({ clicks: 1 }) })).toEqual({ "2026-12-08": row({ clicks: 1 }) });
+    });
+
+    it("drops zero days from the sub breakdown of a per-order row and keeps its name", () => {
+      const out = normalize({
+        aa11: {
+          ...row({ total: 10, sold: 5, earned: 0.01, cpm: 2, clicks: 1, cpc: 0.01, ctr: 0.1 }),
+          id_numeric: 105010,
+          name: "Banner site",
+          sub: { "December 07, 2026": row({ total: 10, sold: 5, earned: 0.01, cpm: 2, clicks: 1, cpc: 0.01, ctr: 0.1 }), "December 08, 2026": row() },
+        },
+      }) as Record<string, Record<string, unknown>>;
+      expect(Object.keys(out.aa11.sub as object)).toEqual(["2026-12-07"]);
+      expect(out.aa11).toMatchObject({ id_numeric: 105010, name: "Banner site", impressions: { total: 10, sold: 5, sent_back: 0 } });
+      // Nothing sticker-only is invented for banner.
+      for (const key of ["by_format", "skim_sold", "popunder_sold", "desktop", "mobile", "alternative", "blocked", "ad_clicks"]) {
+        expect(out.aa11).not.toHaveProperty(key);
+      }
+    });
+  });
 });
+

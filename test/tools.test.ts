@@ -954,6 +954,36 @@ describe("banner format", () => {
     expect(res.data).toEqual(order);
   });
 
+  it("returns banner sell totals with impressions nested and empty days dropped", async () => {
+    const day = (total: number, sold: number, earned: number, clicks: number) => ({
+      impressions: { total, sold, sent_back: total - sold },
+      unique: total,
+      earned,
+      cpm: sold ? (earned / sold) * 1000 : 0,
+      clicks,
+      cpc: clicks ? earned / clicks : 0,
+      ctr: total ? clicks / total : 0,
+    });
+    reply = { status: 200, body: { "December 07, 2026": day(2000, 1000, 3.33333, 20), "December 08, 2026": day(0, 0, 0, 0) } };
+    const res = json(await call("get_account_stats", { format: "banner", side: "sell", group_by: "day" }));
+    expect(last().url.pathname).toBe("/api/v1/banner/sell_stats/daily");
+    expect(res.data).toEqual({
+      "2026-12-07": { impressions: { total: 2000, sold: 1000, sent_back: 1000 }, unique: 2000, earned: 3.33, cpm: 3.3333, clicks: 20, cpc: 0.1667, ctr: 0.01 },
+    });
+    reply = { status: 200, body: { "December 08, 2026": day(0, 0, 0, 0) } };
+    expect(json(await call("get_account_stats", { format: "banner", side: "sell", group_by: "day" })).data).toEqual({});
+  });
+
+  it("describes the nested sell row shape and the banner winrate on the stats tools", async () => {
+    const { tools } = await client.listTools();
+    const describe = (name: string) => tools.find((t) => t.name === name)?.description ?? "";
+    expect(describe("get_order_stats")).toContain("Sticker and banner sell rows nest the counts instead: impressions {total, sold, sent_back}");
+    expect(describe("get_order_stats")).toContain("banner rows have none of those");
+    expect(describe("get_order_stats")).toContain("Banner winrate is always 0");
+    // get_account_stats points at get_order_stats for the row fields.
+    expect(describe("get_account_stats")).toContain("Rows have the same fields as get_order_stats");
+  });
+
   const notAvailable = { status: 403, body: { error: "banner_not_available" } };
 
   it("turns 403 banner_not_available into a banner access error, not a scope or argument error", async () => {
@@ -1013,6 +1043,19 @@ describe("banner format", () => {
         "get_order_stats format=banner side=buy id=105002 group_by=domain",
       );
       expect(await prompt("top_placements", { format: "banner" })).toContain("get_account_stats format=banner side=sell group_by=order");
+    });
+
+    it("tell the model where sticker and banner sell rows keep total and sold, and only there", async () => {
+      const nested = "carry total, sold and sent_back inside `impressions`";
+      expect(await prompt("top_placements", { format: "banner" })).toContain(nested);
+      expect(await prompt("top_placements", { format: "sticker" })).toContain(nested);
+      expect(await prompt("top_placements", { format: "popunder" })).not.toContain(nested);
+      expect(await prompt("daily_report", {})).toContain(nested);
+      expect(await prompt("daily_report", { format: "popunder" })).not.toContain(nested);
+      const compare = (side: string, format: string) => prompt("compare_periods", { period_a: "2026-12-01", period_b: "2026-12-02", side, format });
+      expect(await compare("sell", "banner")).toContain(nested);
+      expect(await compare("buy", "banner")).not.toContain(nested);
+      expect(await compare("sell", "popunder")).not.toContain(nested);
     });
 
     it("still reject an unknown format", async () => {
