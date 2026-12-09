@@ -43,6 +43,23 @@ export class ScopeError extends ApiError {
   }
 }
 
+// 403 banner_not_available: banner is in beta, and until the account has it
+// (global release or the per-account beta flag) every banner write — order
+// update/play/pause, RTB feed play/pause — is refused. Reads stay open, so the
+// model must not conclude the key or the arguments are wrong.
+export const BANNER_NOT_AVAILABLE = "banner_not_available";
+
+export class BannerNotAvailableError extends ApiError {
+  constructor(status: number, body: unknown) {
+    super(status, body);
+    this.message =
+      `Banner is not enabled for this TrafficOX account yet (${status} ${BANNER_NOT_AVAILABLE}): banner is in beta, and until it is ` +
+      "enabled for the account, changes to banner orders and banner RTB feeds are refused; reading banner orders and statistics still works. " +
+      "This is not a wrong argument or a missing API key scope: retrying or calling another tool will not help. " +
+      "Tell the user to ask their TrafficOX account manager to enable banner (beta) access.";
+  }
+}
+
 // 403 without insufficient_scope: user_disabled, api_access_disabled, …
 export class ForbiddenError extends ApiError {
   constructor(
@@ -96,6 +113,8 @@ export function apiErrorFor(status: number, body: unknown): ApiError {
     if (code === INSUFFICIENT_SCOPE) {
       return new ScopeError(status, body, bodyString(body, "required_scope"), bodyString(body, "required_level"));
     }
+    // The API sends this one as `{ error: "banner_not_available" }`, no `code`.
+    if (code === BANNER_NOT_AVAILABLE || errorText(body) === BANNER_NOT_AVAILABLE) return new BannerNotAvailableError(status, body);
     return new ForbiddenError(status, body, code);
   }
   return new ApiError(status, body);
