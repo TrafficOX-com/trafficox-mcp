@@ -20,7 +20,7 @@ Settings → Developer → Edit Config, add to `claude_desktop_config.json`:
   "mcpServers": {
     "trafficox": {
       "command": "npx",
-      "args": ["-y", "@trafficox/mcp@0.6.0"],
+      "args": ["-y", "@trafficox/mcp@0.7.0"],
       "env": { "TRAFFICOX_API_KEY": "your-api-key" }
     }
   }
@@ -32,7 +32,7 @@ Restart Claude Desktop.
 ### Claude Code
 
 ```bash
-claude mcp add trafficox --env TRAFFICOX_API_KEY=your-api-key -- npx -y @trafficox/mcp@0.6.0
+claude mcp add trafficox --env TRAFFICOX_API_KEY=your-api-key -- npx -y @trafficox/mcp@0.7.0
 ```
 
 ### Cursor
