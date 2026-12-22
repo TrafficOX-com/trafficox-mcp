@@ -102,6 +102,10 @@ describe("transport", () => {
   it("filters conversion events by the statuses the consumer writes", async () => {
     await call("list_conversion_events", { id: "t1", status: "invalid_click" });
     expect(last().url.search).toBe("?status=invalid_click");
+    for (const status of ["foreign_click", "audience"]) {
+      await call("list_conversion_events", { id: "t1", status });
+      expect(last().url.search).toBe(`?status=${status}`);
+    }
     for (const status of ["invalid_visitor", "out_of_window", "rejected"]) {
       const res = await call("list_conversion_events", { id: "t1", status });
       expect(res.isError).toBe(true);
